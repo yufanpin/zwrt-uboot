@@ -1,0 +1,47 @@
+name: Build ZWRT U-Boot (G7615AV5)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libssl-dev \
+            python3 device-tree-compiler gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+
+      - name: Build U-Boot and standalone uImage
+        run: |
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          make O=out/build_g7615av5 zte_g7615av5_defconfig
+          make O=out/build_g7615av5 -j"$(nproc)" u-boot.bin
+          out/build_g7615av5/tools/mkimage -A arm64 -O u-boot -T standalone -C none \
+            -a 0x81000000 -e 0x81000000 -n "ZWRT-2026.10-g7615av5" \
+            -d out/build_g7615av5/u-boot.bin out/u-boot-zwrt-g7615av5.uimg
+
+      - name: Build single-file ARM64 installer
+        run: |
+          STRIP=aarch64-linux-gnu-strip ./tools/zwrt_zte/build_installer.sh \
+            --cc aarch64-linux-gnu-gcc \
+            out/u-boot-zwrt-g7615av5.uimg out/zwrt-uboot-install-g7615av5
+          ls -lh out/zwrt-uboot-install-g7615av5 out/u-boot-zwrt-g7615av5.uimg
+          sha256sum out/zwrt-uboot-install-g7615av5 out/u-boot-zwrt-g7615av5.uimg
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-uboot-g7615av5
+          if-no-files-found: error
+          path: |
+            out/zwrt-uboot-install-g7615av5
+            out/u-boot-zwrt-g7615av5.uimg
+
+      - name: Host regression test (non-blocking)
+        continue-on-error: true
+        run: python3 tools/zwrt_zte/test_zwrt_uboot_host.py out/u-boot-zwrt-g7615av5.uimg
